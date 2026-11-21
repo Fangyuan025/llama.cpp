@@ -407,8 +407,10 @@ llama_context::llama_context(
         if (!LLAMA_KV_ROWS_DISABLE) {
             // a unified cache attends to the cells of each sequence only
             // the k-pool (QSA) selection attends through row lists whenever the cache has a single stream
-            // Olala's TPA attention reads each stream's whole cache, not the cell rows of a unified one
-            cparams.auto_fkvr = (cparams.kv_unified || (hparams.indexer_kpool > 0 && cparams.n_seq_max == 1)) && model.arch != LLM_ARCH_OLALA;
+            // Olala's TPA attention and Unlimited-OCR-2's routed attention read each stream's whole cache,
+            // not the cell rows of a unified one
+            cparams.auto_fkvr = (cparams.kv_unified || (hparams.indexer_kpool > 0 && cparams.n_seq_max == 1)) &&
+                model.arch != LLM_ARCH_OLALA && model.arch != LLM_ARCH_UNLIMITEDOCR2;
         } else {
             LLAMA_LOG_INFO("%s: LLAMA_KV_ROWS_DISABLE set, disabling kv_rows\n", __func__);
             cparams.auto_fkvr = false;
