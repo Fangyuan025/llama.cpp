@@ -59,6 +59,7 @@
 #include "ggml-cuda/gla.cuh"
 #include "ggml-cuda/gated_delta_net.cuh"
 #include "ggml-cuda/dsv4-hc.cuh"
+#include "ggml-cuda/mamba3-mimo.cuh"
 #include "ggml-cuda/set.cuh"
 #include "ggml-cuda/set-rows.cuh"
 #include "ggml-cuda/pad_reflect_1d.cuh"
@@ -448,6 +449,18 @@ static ggml_cuda_device_info ggml_cuda_init() {
             info.devices[id].prefer_fp32_acc = should_use_fp32_acc(prop, info.devices[id].cc);
         } else {
             info.devices[id].prefer_fp32_acc = info.devices[physical_id].prefer_fp32_acc;
+        }
+        // Some CUDA-toolkit / driver combinations return a corrupt
+        // sharedMemPerBlockOptin in cudaDeviceProp (observed: 0x100000001 on
+        // H100 under CUDA 13.2). Cross-check via the attribute API and fix up
+        // if they disagree — the attribute is the authoritative source.
+        {
+            int smpbo_attr = 0;
+            if (cudaDeviceGetAttribute(&smpbo_attr, cudaDevAttrMaxSharedMemoryPerBlockOptin, id) == cudaSuccess) {
+                if ((size_t) smpbo_attr != info.devices[id].smpbo) {
+                    info.devices[id].smpbo = (size_t) smpbo_attr;
+                }
+            }
         }
         GGML_LOG_INFO("  Device %d: %s, compute capability %d.%d, VMM: %s, VRAM: %zu MiB\n",
                       id, prop.name, prop.major, prop.minor, device_vmm ? "yes" : "no",
@@ -2179,6 +2192,12 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
             break;
         case GGML_OP_DSV4_HC_POST:
             ggml_cuda_op_dsv4_hc_post(ctx, dst);
+            break;
+        case GGML_OP_MAMBA3_MIMO:
+            ggml_cuda_op_mamba3_mimo(ctx, dst);
+            break;
+        case GGML_OP_GEODESIC:
+            ggml_cuda_op_geodesic(ctx, dst);
             break;
         case GGML_OP_RWKV_WKV7:
             ggml_cuda_op_rwkv_wkv7(ctx, dst);
@@ -3964,6 +3983,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
             return (op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_BF16) &&
                 op->src[0]->type == op->type && op->src[1]->type == op->type && op->src[2]->type == op->type &&
                 (op->src[3] == nullptr || op->src[3]->type == op->type);
+        case GGML_OP_MAMBA3_MIMO:
+            return op->src[0]->type == GGML_TYPE_F32 && op->src[8] == nullptr && op->src[4]->ne[1] <= 8 &&
+                (op->src[4]->ne[1] & (op->src[4]->ne[1] - 1)) == 0;
+        case GGML_OP_GEODESIC:
+            return op->src[0]->type == GGML_TYPE_F32;
         case GGML_OP_FLASH_ATTN_EXT:
             // Q is read as F32 (a BF16 Q is not supported yet)
             return op->src[0]->type == GGML_TYPE_F32 && ggml_cuda_flash_attn_ext_supported(dev_ctx->device, op);
