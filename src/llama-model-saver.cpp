@@ -74,7 +74,10 @@ void llama_model_saver::add_kv(const enum llm_kv key, const Container & value, c
     size_t n_values = value.size();
     if (per_layer) {
         n_values = model->hparams.n_layer();
-        if (model->arch == LLM_ARCH_SENSENOVA_LOOP) {
+        // GigaChat4 reads these per block, its MTP block included, and the rest per trunk layer
+        const bool gigachat4_all = model->arch == LLM_ARCH_GIGACHAT4 &&
+            key != LLM_KV_ATTENTION_INDEXER_TYPES && key != LLM_KV_ATTENTION_ROPE_PATTERN && key != LLM_KV_ATTENTION_KV_SOURCE_MAP;
+        if (model->arch == LLM_ARCH_SENSENOVA_LOOP || gigachat4_all) {
             n_values += saved_nextn_layers(*model);
         }
     }
@@ -290,6 +293,9 @@ void llama_model_saver::add_kv_from_model() {
     add_kv(LLM_KV_ATTENTION_LAYERNORM_EPS,           hparams.f_norm_eps);
     add_kv(LLM_KV_ATTENTION_LAYERNORM_RMS_EPS,       hparams.f_norm_rms_eps);
     add_kv(LLM_KV_POST_NORM_EPS,                     hparams.f_post_norm_eps);
+    if (hparams.n_norm_gate_rank > 0) {
+        add_kv(LLM_KV_NORM_GATE_RANK,                hparams.n_norm_gate_rank);
+    }
     add_kv(LLM_KV_ATTENTION_LATENT_NORM_RMS_EPS,     hparams.f_norm_rms_eps_latent);
     add_kv(LLM_KV_ATTENTION_GROUPNORM_EPS,           hparams.f_norm_group_eps);
     add_kv(LLM_KV_ATTENTION_GROUPNORM_GROUPS,        hparams.n_norm_groups);
@@ -440,6 +446,11 @@ void llama_model_saver::add_kv_from_model() {
     }
 
     const float rope_scaling_factor = hparams.rope_freq_scale_train == 1.0f ? 0.0f : 1.0f/hparams.rope_freq_scale_train;
+    // [TAG_DEEPSEEK2_YARN_LOG_MUL_FIX]
+    // these loaders cancel the factor from the convert script, put it back
+    const bool yarn_log_mul_fix = model->arch == LLM_ARCH_DEEPSEEK2 || model->arch == LLM_ARCH_DEEPSEEK32 || model->arch == LLM_ARCH_GIGACHAT4 ||
+                                  model->arch == LLM_ARCH_MISTRAL4  || model->arch == LLM_ARCH_XING4_0;
+    const float rope_yarn_log_mul = yarn_log_mul_fix ? 0.1f * hparams.rope_yarn_log_mul : hparams.rope_yarn_log_mul;
 
     add_kv(LLM_KV_ROPE_DIMENSION_COUNT,              hparams.n_rot_full);
     add_kv(LLM_KV_ROPE_DIMENSION_COUNT_SWA,          hparams.n_rot_swa);
@@ -453,7 +464,7 @@ void llama_model_saver::add_kv_from_model() {
     add_kv(LLM_KV_ROPE_SCALING_ATTN_FACTOR,          hparams.rope_attn_factor);
     add_kv(LLM_KV_ROPE_SCALING_ORIG_CTX_LEN,         hparams.n_ctx_orig_yarn);
     add_kv(LLM_KV_ROPE_SCALING_FINETUNED,            hparams.rope_finetuned);
-    add_kv(LLM_KV_ROPE_SCALING_YARN_LOG_MUL,         hparams.rope_yarn_log_mul);
+    add_kv(LLM_KV_ROPE_SCALING_YARN_LOG_MUL,         rope_yarn_log_mul);
     add_kv(LLM_KV_ROPE_SCALING_YARN_EXT_FACTOR,      hparams.yarn_ext_factor);
     add_kv(LLM_KV_ROPE_SCALING_YARN_ATTN_FACTOR,     hparams.yarn_attn_factor);
     add_kv(LLM_KV_ROPE_SCALING_YARN_BETA_FAST,       hparams.yarn_beta_fast);
@@ -559,6 +570,8 @@ void llama_model_saver::add_tensors_from_model() {
     add_tensor(model->tok_norm_b);
     add_tensor(model->output_norm);
     add_tensor(model->output_norm_b);
+    add_tensor(model->output_norm_gate_up);
+    add_tensor(model->output_norm_gate_down);
     add_tensor(model->output);
     add_tensor(model->output_b);
     add_tensor(model->output_norm_enc);
