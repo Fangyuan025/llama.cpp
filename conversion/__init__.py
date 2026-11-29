@@ -23,6 +23,7 @@ TEXT_MODEL_MAP: dict[str, str] = {
     "SenseNovaLoopModel": "sensenova_loop",
     "Qwen3_5LoopForConditionalGeneration": "sensenova_loop",
     "AfmoeForCausalLM": "afmoe",
+    "AionInstructForCausalLM": "aion",
     "LagunaForCausalLM": "laguna",
     "RicursiveForCausalLM": "ricursive",
     "FlintForCausalLM": "flint",
